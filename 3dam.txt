@@ -1,0 +1,187 @@
+# =============================
+# Project: Multi-Agent 3D Scene Automation MVP
+# Stack: FastAPI + SQLite + Celery (Redis) + Simple Frontend
+# =============================
+
+# -------- requirements.txt --------
+fastapi
+uvicorn
+sqlalchemy
+pydantic
+celery
+redis
+jinja2
+python-multipart
+
+# -------- database.py --------
+from sqlalchemy import create_engine, Column, Integer, String, Text
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
+
+DATABASE_URL = "sqlite:///./app.db"
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+SessionLocal = sessionmaker(bind=engine)
+Base = declarative_base()
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id = Column(Integer, primary_key=True, index=True)
+    status = Column(String, default="pending")
+    input = Column(Text)
+    output = Column(Text)
+
+Base.metadata.create_all(bind=engine)
+
+# -------- queue.py --------
+from celery import Celery
+
+celery_app = Celery(
+    "worker",
+    broker="redis://localhost:6379/0",
+    backend="redis://localhost:6379/0"
+)
+
+# -------- agents.py --------
+import time
+
+class StyleAgent:
+    def run(self, data):
+        time.sleep(1)
+        return f"[Style Applied: 中式美学] {data}"
+
+class LayoutAgent:
+    def run(self, data):
+        time.sleep(1)
+        return f"[Layout Generated] {data}"
+
+class ModelAgent:
+    def run(self, data):
+        time.sleep(1)
+        return f"[3D Model Created] {data}"
+
+class RenderAgent:
+    def run(self, data):
+        time.sleep(1)
+        return f"[Render Done] {data}"
+
+# -------- worker.py --------
+from queue import celery_app
+from database import SessionLocal, Task
+from agents import StyleAgent, LayoutAgent, ModelAgent, RenderAgent
+
+@celery_app.task
+def process_task(task_id: int):
+    db = SessionLocal()
+    task = db.query(Task).filter(Task.id == task_id).first()
+    task.status = "processing"
+    db.commit()
+
+    data = task.input
+
+    # Multi-Agent Pipeline
+    data = StyleAgent().run(data)
+    data = LayoutAgent().run(data)
+    data = ModelAgent().run(data)
+    data = RenderAgent().run(data)
+
+    task.output = data
+    task.status = "done"
+    db.commit()
+
+    # Feishu Placeholder Notification
+    print(f"[Feishu Notify] Task {task_id} completed")
+
+# -------- main.py --------
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+from database import SessionLocal, Task
+from worker import process_task
+from fastapi.staticfiles import StaticFiles
+
+app = FastAPI()
+
+@app.post("/task")
+def create_task(input: str):
+    db = SessionLocal()
+    task = Task(input=input)
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+
+    process_task.delay(task.id)
+
+    return {"task_id": task.id}
+
+@app.get("/task/{task_id}")
+def get_task(task_id: int):
+    db = SessionLocal()
+    task = db.query(Task).filter(Task.id == task_id).first()
+    return {
+        "status": task.status,
+        "output": task.output
+    }
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    return """
+    <html>
+    <body>
+        <h2>3D Scene Automation Console</h2>
+        <input id='input' placeholder='输入场景描述'/>
+        <button onclick='submitTask()'>提交</button>
+        <pre id='result'></pre>
+
+        <script>
+        async function submitTask(){
+            let input = document.getElementById('input').value;
+            let res = await fetch('/task', {
+                method:'POST',
+                headers:{'Content-Type':'application/x-www-form-urlencoded'},
+                body:`input=${input}`
+            });
+            let data = await res.json();
+            poll(data.task_id);
+        }
+
+        async function poll(id){
+            let interval = setInterval(async ()=>{
+                let res = await fetch(`/task/${id}`);
+                let data = await res.json();
+                document.getElementById('result').innerText = JSON.stringify(data, null, 2);
+                if(data.status === 'done') clearInterval(interval);
+            },1000);
+        }
+        </script>
+    </body>
+    </html>
+    """
+
+# -------- README --------
+"""
+# MVP Features
+- FastAPI backend
+- SQLite DB
+- Celery + Redis queue
+- Multi-Agent pipeline
+- Frontend console
+- Feishu notification placeholder
+
+# Run Steps
+1. pip install -r requirements.txt
+2. 启动 Redis
+3. 启动 worker: celery -A worker.celery_app worker --loglevel=info
+4. 启动 API: uvicorn main:app --reload
+5. 打开 http://localhost:8000
+
+# Core Pain Points Solved
+- 3D内容生产自动化
+- 降低人工建模成本
+- 可扩展多平台运营自动化
+
+# Core Logic Flow
+User Input → Task API → Queue → Multi-Agent Pipeline → DB → Notify
+
+包含：
+- 多 Agent 协作
+- 长链任务处理（可扩展为推理链）
+"""
